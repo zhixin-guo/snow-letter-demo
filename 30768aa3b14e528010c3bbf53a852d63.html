@@ -62,13 +62,95 @@ input::placeholder{color:#e1c1c3}
     message('还差一把小钥匙', '请重新点开含 # 和后面全部字符的原链接，或扫描发信人给你的二维码。');
     repair.hidden = false;
   }
-  async function read(part, key, signal) {
-    const reply = await fetch('./' + id + '-' + part + '.bin', {
-      mode:'same-origin', credentials:'omit', referrerPolicy:'no-referrer',
-      redirect:'error', signal
-    });
-    if (!reply.ok) throw Error('download');
-    const block = new Uint8Array(await reply.arrayBuffer());
+  // Read the HD assets in small ranges. Slow connections can keep progressing.
+  async function download(part) {
+    const size = [10064304,25815080][part];
+    const data = new Uint8Array(size);
+    const chunk = 2097152;
+    let next = 0, done = 0, stopped = false;
+    const pending = new Set();
+    function progress(n) {
+      done += n;
+      const percent = Math.min(99, Math.floor(done * 100 / size));
+      if (!part) {
+        note.textContent = '正在推开冬夜的冰窗… ' + percent + '%';
+      } else {
+        const frame = document.querySelector('iframe');
+        const inside = frame && frame.contentDocument;
+        const text = inside && inside.getElementById('message');
+        if (text && inside.documentElement.dataset.mode === 'cracked' && text.textContent.indexOf('正在点亮圣诞树') === 0) {
+          text.hidden = false;
+          text.textContent = '正在点亮圣诞树… ' + percent + '%';
+        }
+      }
+    }
+    async function load(start, end) {
+      const request = new AbortController();
+      pending.add(request);
+      let timer;
+      function tick() {
+        clearTimeout(timer);
+        timer = setTimeout(() => request.abort(), 45000);
+      }
+      try {
+        tick();
+        const reply = await fetch('./' + id + '-' + part + '.bin', {
+          mode:'same-origin', credentials:'omit', referrerPolicy:'no-referrer',
+          redirect:'error', signal:request.signal,
+          headers:{Range:'bytes=' + start + '-' + (end - 1)}
+        });
+        if (reply.status === 200 && !start) end = size;
+        else if (reply.status !== 206 || reply.headers.get('Content-Range') !== 'bytes ' + start + '-' + (end - 1) + '/' + size) throw Error('range');
+        let at = start;
+        function store(value) {
+          if (at + value.length > end) throw Error('length');
+          data.set(value, at);
+          at += value.length;
+          tick();
+        }
+        if (reply.body && reply.body.getReader) {
+          const stream = reply.body.getReader();
+          while (true) {
+            const step = await stream.read();
+            if (step.done) break;
+            store(step.value);
+          }
+        } else store(new Uint8Array(await reply.arrayBuffer()));
+        if (at !== end) throw Error('length');
+        progress(end - start);
+        return end;
+      } finally {
+        clearTimeout(timer);
+        pending.delete(request);
+        request.abort();
+      }
+    }
+    async function slice(start,end) {
+      try { return await load(start, end); }
+      catch (error) {
+        if (stopped) throw error;
+        return load(start,end);
+      }
+    }
+    async function worker() {
+      while (!stopped && next < size) {
+        const start = next;
+        next = Math.min(next + chunk, size);
+        await slice(start, next);
+      }
+    }
+    try {
+      next = await slice(0, Math.min(524288, size));
+      await Promise.all([worker(), worker(), worker()]);
+      if (done !== size) throw Error('download');
+      return data;
+    } finally {
+      stopped = true;
+      pending.forEach(request => request.abort());
+    }
+  }
+  async function read(part, key) {
+    const block = await download(part);
     if (block.length < 29) throw Error('download');
     const data = await crypto.subtle.decrypt({
       name:'AES-GCM', iv:block.subarray(0,12), tagLength:128,
@@ -84,19 +166,17 @@ input::placeholder{color:#e1c1c3}
     const raw = Uint8Array.from(match[1].match(/../g), b => parseInt(b,16));
     const key = await crypto.subtle.importKey('raw', raw, {name:'AES-GCM'}, false, ['decrypt']);
     raw.fill(0);
-    const request = new AbortController();
-    const timeout = setTimeout(() => request.abort(), 90000);
     let cover;
     try {
-      cover = await read(0, key, request.signal);
+      cover = await read(0, key);
     } catch (error) {
       if (error.name === 'OperationError') return locked();
       message('雪花在路上', '连接有点慢，请检查网络后再试一次。');
       retry.hidden = false;
       return;
-    } finally {clearTimeout(timeout);}
+    }
     // Only the already authenticated card can request the second part.
-    window.readSnowParcel = async signal => JSON.parse(await read(1, key, signal));
+    window.readSnowParcel = async () => JSON.parse(await read(1, key));
     const card = document.createElement('iframe');
     card.title = '圣诞来信';
     card.allow = 'autoplay; microphone; fullscreen';
