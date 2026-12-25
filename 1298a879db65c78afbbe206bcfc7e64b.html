@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+<meta name="theme-color" content="#291826"><title>一封圣诞来信</title>
+<style>
+*{box-sizing:border-box}html,body,iframe{margin:0;width:100%;height:100%;border:0;overflow:hidden}
+body{background:#291826;color:#ffecde;font:15px/1.8 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+iframe{position:fixed;inset:0;visibility:hidden}iframe.ready{visibility:visible}
+#gate{isolation:isolate;height:100%;overflow:auto;display:flex;align-items:safe center;justify-content:center;
+background:radial-gradient(ellipse at 54% 25%,#65394e,transparent 68%),linear-gradient(#3d2035,#201723)}
+section{width:min(90%,370px);padding:32px 10px;text-align:center}
+svg{width:90px;color:#ffdfb3;stroke-linecap:round;filter:drop-shadow(0 0 12px #ffcb9966);animation:snow 3.8s ease-in-out infinite}
+@keyframes snow{50%{transform:translateY(-5px);filter:drop-shadow(0 0 15px #ffdeacaa)}}
+@media(prefers-reduced-motion:reduce){svg{animation:none}}
+small{display:block;color:#edc79f;font:italic 16px Georgia,serif;letter-spacing:.08em;margin:18px 0}
+h1{font:400 24px/1.5 "Songti SC",serif;letter-spacing:.09em;margin:.4em 0}
+p{margin:12px auto 18px;max-width:21em;color:#f4dfe1;letter-spacing:.04em}
+button,input{border-radius:30px;border:1px solid #efc6b87d;padding:10px 21px;font:inherit}
+button{background:#ffe6ce;color:#522538}input{display:block;background:#250d2277;color:#fffbf6;width:100%;margin-bottom:14px;font-size:16px}
+input::placeholder{color:#e1c1c3}
+</style></head>
+<body><main id="gate"><section>
+<svg aria-hidden="true" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="1.35">
+<defs><g id="arm"><path d="M48 44V10m-8 10 8 8 8-8M36 28l12 12 12-12M44 12l4-7 4 7-4 6z"/><circle cx="48" cy="36" r="2" fill="currentColor"/></g></defs>
+<use href="#arm"/><use href="#arm" transform="rotate(60 48 48)"/><use href="#arm" transform="rotate(120 48 48)"/><use href="#arm" transform="rotate(180 48 48)"/><use href="#arm" transform="rotate(240 48 48)"/><use href="#arm" transform="rotate(300 48 48)"/>
+<path d="M48 34 60 41V55L48 62 36 55V41z"/><circle cx="48" cy="48" r="4" fill="currentColor"/>
+</svg>
+<small>Christmas post</small>
+<h1 id="title">一封圣诞来信</h1>
+<p id="note" role="status">正在推开冬夜的冰窗…</p>
+<button hidden id="retry" type="button">再试一次</button>
+<form hidden id="repair" autocomplete="off"><input id="full" type="password" autocomplete="off" spellcheck="false" placeholder="在这里粘贴完整链接" aria-label="完整链接"><button>打开这封信</button></form>
+</section></main>
+<script>(function openCard(id) {
+  'use strict';
+  const get = name => document.getElementById(name);
+  const note = get('note'), retry = get('retry'), repair = get('repair');
+  const message = (title, text) => {
+    get('title').textContent = title;
+    note.textContent = text;
+  };
+  const unavailable = () => {
+    message('请用浏览器打开', '请复制完整链接，到新版 Safari、Chrome 或 Edge 中打开。');
+  };
+  window.addEventListener('hashchange', () => location.reload());
+  retry.onclick = () => location.reload();
+  repair.onsubmit = e => {
+    e.preventDefault();
+    const value = get('full').value.trim();
+    get('full').value = '';
+    let link;
+    try { link = new URL(value); } catch {}
+    if (!link || link.origin !== location.origin || link.pathname !== location.pathname ||
+        !/^#[a-f0-9]{64}(?:[?&].*)?$/i.test(link.hash)) {
+      note.textContent = '请粘贴这封信的完整网址，包括 # 后面的部分。';
+      return;
+    }
+    location.replace(location.pathname + link.hash.slice(0,65));
+  };
+  function locked() {
+    message('还差一把小钥匙', '请重新点开含 # 和后面全部字符的原链接，或扫描发信人给你的二维码。');
+    repair.hidden = false;
+  }
+  async function read(part, key, signal) {
+    const reply = await fetch('./' + id + '-' + part + '.bin', {
+      mode:'same-origin', credentials:'omit', referrerPolicy:'no-referrer',
+      redirect:'error', signal
+    });
+    if (!reply.ok) throw Error('download');
+    const block = new Uint8Array(await reply.arrayBuffer());
+    if (block.length < 29) throw Error('download');
+    const data = await crypto.subtle.decrypt({
+      name:'AES-GCM', iv:block.subarray(0,12), tagLength:128,
+      additionalData:new TextEncoder().encode('snow-v1/' + id + '/' + part)
+    }, key, block.subarray(12));
+    return new TextDecoder('utf-8',{fatal:true}).decode(data);
+  }
+  async function run() {
+    const match = /^#([a-f0-9]{64})(?:[?&].*)?$/i.exec(location.hash);
+    if (!match) return locked();
+    if (!window.isSecureContext || !window.crypto || !crypto.subtle ||
+        !window.TextDecoder || !window.AbortController) return unavailable();
+    const raw = Uint8Array.from(match[1].match(/../g), b => parseInt(b,16));
+    const key = await crypto.subtle.importKey('raw', raw, {name:'AES-GCM'}, false, ['decrypt']);
+    raw.fill(0);
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 90000);
+    let cover;
+    try {
+      cover = await read(0, key, request.signal);
+    } catch (error) {
+      if (error.name === 'OperationError') return locked();
+      message('雪花在路上', '连接有点慢，请检查网络后再试一次。');
+      retry.hidden = false;
+      return;
+    } finally {clearTimeout(timeout);}
+    // Only the already authenticated card can request the second part.
+    window.readSnowParcel = async signal => JSON.parse(await read(1, key, signal));
+    const card = document.createElement('iframe');
+    card.title = '圣诞来信';
+    card.allow = 'autoplay; microphone; fullscreen';
+    card.referrerPolicy = 'no-referrer';
+    card.onload = () => {
+      if (!card.contentDocument?.getElementById('contents')) return;
+      card.className = 'ready';
+      get('gate').remove();
+    };
+    card.srcdoc = cover;
+    document.body.appendChild(card);
+  }
+  run().catch(unavailable);
+} )("1298a879db65c78afbbe206bcfc7e64b");</script>
+</body></html>
